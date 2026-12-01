@@ -1,0 +1,22 @@
+data_root: data/01-raw/images
+output_root: output/registration_v2
+manifest: registration_pilot.yaml
+device: cuda
+opencv_threads: 1
+global_spacing_um: 16
+max_grid_pixels: 2500000
+max_read_pixels: 20000000
+angle_step_degrees: 15
+min_if_coverage: 0.35
+min_global_score: 0.25
+ambiguity_margin: 0.025
+local:
+  enabled: true
+  spacing_um: 10
+  control_spacing_pixels: 48
+  iterations: 60
+  smoothness: 0.05
+  min_jacobian: 0.5
+  max_jacobian: 2.0
+  max_displacement_pixels: 12
+  min_score_gain: 0.01
