@@ -367,8 +367,6 @@ def inspect_pair(pair, root):
 
 def run_pair(pair, root, output, cfg, device):
     he_path, if_path, he_bounds = inspect_pair(pair, root)
-    if pair.get("if_bounds") is None or pair.get("if_channel") is None or not pair.get("biobank_id"):
-        raise ValueError("Verified IF bounds, IF channel index and Biobank ID are required")
     scale = cfg["global_spacing_um"]
     limit = cfg["max_grid_pixels"]
     read_limit = cfg["max_read_pixels"]
@@ -401,7 +399,7 @@ def run_pair(pair, root, output, cfg, device):
         "if_native_to_he_native": inverse_native.tolist(),
         "coordinate_order": "x, y in native level-0 pixels",
         "he_bounds": he_bounds, "if_bounds": if_bounds,
-        "biobank_id": pair["biobank_id"], "if_channel": pair["if_channel"],
+        "biobank_id": pair.get("biobank_id"), "if_channel": pair["if_channel"],
         "he_path": str(he_path), "if_path": str(if_path),
         "global_spacing_um": scale,
     }
@@ -465,13 +463,21 @@ def main():
     pairs = [p for p in pairs if args.pair is None or p["id"] == args.pair]
     if not pairs:
         parser.error("No matching pairs")
+    incomplete = {
+        pair["id"]: ", ".join(key for key in ("if_bounds", "if_channel") if pair.get(key) is None)
+        for pair in pairs
+    }
+    incomplete = {pair_id: fields for pair_id, fields in incomplete.items() if fields}
     if args.validate_only:
         for pair in pairs:
             print(pair["id"])
             inspect_pair(pair, root)
-            missing = [key for key in ("if_bounds", "if_channel", "biobank_id") if pair.get(key) is None]
-            print(f"  Missing verified fields: {', '.join(missing)}" if missing else "  Input fields present")
-        return 0
+            missing = incomplete.get(pair["id"])
+            print(f"  Missing required fields: {missing}" if missing else "  Input fields present")
+        return int(bool(incomplete))
+    if incomplete:
+        details = "; ".join(f"{pair_id}: {fields}" for pair_id, fields in incomplete.items())
+        parser.error(f"Missing required fields in {manifest}: {details}")
     device = args.device or cfg["device"]
     if cfg["local"]["enabled"] and device == "cuda":
         import torch

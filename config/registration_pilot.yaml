@@ -1,30 +1,30 @@
 # Bounds are level-0 [x_min, y_min, x_max, y_max], with exclusive maxima.
 # IF bounds were confirmed against the original slides.
-# Verify channel index against the assay and fill Biobank IDs.
+# Verify channel index against the assay. Biobank IDs are optional provenance.
 # Optional landmarks: path relative to data_root, CSV with header
 # he_x,he_y,if_x,if_y in native level-0 pixels.
 pairs:
   - id: LEAP001_slide_1
-    biobank_id: null
+    biobank_id: 19005858
     he: 'failed/HE/original/SLIDE 1- 1-19005858 2-20001982 - 2022-06-21 15.44.20.ndpi'
     he_selection: 'failed/HE/original/SLIDE 1- 1-19005858 2-20001982 - 2022-06-21 15.44.20.ndpi LEAP001.json'
     if: 'failed/IF/original/Repeat_ LEAP001_LEAP003_LEAP044.ome.tiff'
     if_candidate_bounds: [13312, 69312, 28224, 81152]
     if_bounds: [13312, 69312, 28224, 81152]
-    if_channel: null
+    if_channel: 0
   - id: LEAP009_slide_5
-    biobank_id: null
+    biobank_id: 19005859
     he: 'successful/HE/original/SLIDE 5- 1-19005859 2-19005860 3-19005861 - 2022-06-21 16.28.16.ndpi'
     he_selection: 'successful/HE/original/SLIDE 5- 1-19005859 2-19005860 3-19005861 - 2022-06-21 16.28.16.ndpi_LEAP009.json'
     if: 'successful/IF/original/LEAP009.ome.tiff'
     if_candidate_bounds: [1920, 62848, 26752, 74688]
     if_bounds: [1920, 62848, 26752, 74688]
-    if_channel: null
+    if_channel: 1
   - id: LEAP031_slide_14
-    biobank_id: null
+    biobank_id: 17036116
     he: 'largest/HE/original/SLIDE 14 1-17035511 2- 17036116 - 2022-08-08 16.25.00.ndpi'
     he_selection: 'largest/HE/original/SLIDE 14 1-17035511 2- 17036116 - 2022-08-08 16.25.00.ndpi LEAP031.json'
     if: 'largest/IF/original/LEAP031.ome.tiff'
     if_candidate_bounds: [6656, 6528, 42496, 60800]
     if_bounds: [6656, 6528, 42496, 60800]
-    if_channel: null
+    if_channel: 0
