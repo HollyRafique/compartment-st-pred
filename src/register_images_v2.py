@@ -25,6 +25,8 @@ def load_yaml(path):
 
 def rectangle(path):
     annotation = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(annotation, dict) and annotation.get("type") == "FeatureCollection":
+        annotation = annotation["features"]
     if isinstance(annotation, list):
         if len(annotation) != 1:
             raise ValueError(f"Expected one polygon in {path}")
@@ -213,13 +215,15 @@ def matches(moving, fixed):
                  for points in np.asarray(pairs, dtype=np.float32).transpose(1, 0, 2))
 
 
-def global_fit(moving, fixed, cfg):
+def global_fit(moving, fixed, cfg, scales=(1.0,)):
     source, target = centroid(moving[1]), centroid(fixed[1])
     candidates = []
-    for angle in range(0, 360, cfg["angle_step_degrees"]):
-        matrix = cv2.getRotationMatrix2D(source, angle, 1.0)
-        matrix[:, 2] += np.subtract(target, source)
-        candidates.append(("rotation", homogeneous(matrix)))
+    for scale in scales:
+        for angle in range(0, 360, cfg["angle_step_degrees"]):
+            matrix = cv2.getRotationMatrix2D(source, angle, scale)
+            matrix[:, 2] += np.subtract(target, source)
+            name = "rotation" if scale == 1 else f"scaled_rotation_{scale:g}"
+            candidates.append((name, homogeneous(matrix)))
     source_pts, target_pts = matches(moving, fixed)
     if len(source_pts) >= 6:
         extent = np.ptp(cv2.findNonZero(fixed[1]).reshape(-1, 2), axis=0)
@@ -386,7 +390,10 @@ def run_pair(pair, root, output, cfg, device):
         return structural_images(he, fl, spacing), he_grid, if_grid
 
     (moving, fixed), he_grid, if_grid = read_pair(scale)
-    metrics, method, affine, ambiguous = global_fit(moving, fixed, cfg)
+    scales = pair.get("global_scale_candidates", [1.0])
+    if not scales or any(not math.isfinite(value) or value <= 0 for value in scales):
+        raise ValueError("global_scale_candidates must contain positive finite values")
+    metrics, method, affine, ambiguous = global_fit(moving, fixed, cfg, scales)
     native = if_grid @ affine @ np.linalg.inv(he_grid)
     inverse_native = np.linalg.inv(native)
     if not np.allclose(inverse_native @ native, np.eye(3), atol=1e-8):
@@ -402,6 +409,7 @@ def run_pair(pair, root, output, cfg, device):
         "biobank_id": pair.get("biobank_id"), "if_channel": pair["if_channel"],
         "he_path": str(he_path), "if_path": str(if_path),
         "global_spacing_um": scale,
+        "global_scale_relative_to_calibration": float(np.sqrt(np.linalg.det(affine[:2, :2]))),
     }
     landmarks = root / pair["landmarks"] if pair.get("landmarks") else None
 
