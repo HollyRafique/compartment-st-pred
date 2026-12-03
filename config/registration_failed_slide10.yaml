@@ -1,0 +1,18 @@
+# Native level-0 IF bounds inferred from the corresponding blacked-out exports
+# at 4x downsample, with 256 px padding. Review before using transforms.
+# Channel 0 is provisional until the acquisition's DNA channel is confirmed.
+pairs:
+  - id: LEAP021_slide_10
+    he: 'failed/HE/original/SLIDE 10 ( 1- 17032799 2- 17033696 3- 17034809 2022-07-06 10.34.50.ndpi'
+    he_selection: 'failed/HE/original/SLIDE 10 ( 1- 17032799 2- 17033696 3- 17034809 2022-07-06 10.34.50.ndpi.json'
+    he_feature_id: '56c56ae1-4722-49eb-88e8-43eef72c5209'
+    if: 'failed/IF/original/Repeat_ LEAP023_LEAP021_LEAP041.ome.tiff'
+    if_bounds: [10592, 47120, 34560, 66864]
+    if_channel: 0
+  - id: LEAP023_slide_10
+    he: 'failed/HE/original/SLIDE 10 ( 1- 17032799 2- 17033696 3- 17034809 2022-07-06 10.34.50.ndpi'
+    he_selection: 'failed/HE/original/SLIDE 10 ( 1- 17032799 2- 17033696 3- 17034809 2022-07-06 10.34.50.ndpi.json'
+    he_feature_id: '6a93e963-b969-4094-a8bf-24ad7f07dcb8'
+    if: 'failed/IF/original/Repeat_ LEAP023_LEAP021_LEAP041.ome.tiff'
+    if_bounds: [5728, 73264, 34080, 93088]
+    if_channel: 2

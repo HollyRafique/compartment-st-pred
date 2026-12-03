@@ -23,13 +23,15 @@ def load_yaml(path):
         return yaml.safe_load(stream)
 
 
-def rectangle(path):
+def rectangle(path, feature_id=None):
     annotation = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(annotation, dict) and annotation.get("type") == "FeatureCollection":
         annotation = annotation["features"]
     if isinstance(annotation, list):
+        if feature_id is not None:
+            annotation = [feature for feature in annotation if feature.get("id") == feature_id]
         if len(annotation) != 1:
-            raise ValueError(f"Expected one polygon in {path}")
+            raise ValueError(f"Expected one matching polygon in {path} (feature ID: {feature_id})")
         annotation = annotation[0]
     points = np.asarray(annotation["geometry"]["coordinates"][0])
     return [*points.min(axis=0).tolist(), *points.max(axis=0).tolist()]
@@ -170,15 +172,42 @@ def quality(metrics):
     return 0.55 * overlap + 0.45 * corr
 
 
-def landmark_errors(path, native, if_grid, inverse=None):
-    """Evaluate independent point pairs supplied as level-0 pixel coordinates."""
+def read_landmarks(path):
     with path.open(encoding="utf-8", newline="") as stream:
-        rows = list(csv.DictReader(stream))
-    if not rows:
-        raise ValueError(f"No evaluation landmarks in {path}")
-    moving = np.array([[float(row["he_x"]), float(row["he_y"]), 1] for row in rows])
-    target = np.array([[float(row["if_x"]), float(row["if_y"])] for row in rows])
-    predicted = (moving @ native.T)[:, :2]
+        reader = csv.DictReader(stream)
+        columns = ("he_x", "he_y", "if_x", "if_y")
+        if not set(columns).issubset(reader.fieldnames or []):
+            raise ValueError(f"Expected {','.join(columns)} in {path}")
+        points = np.asarray([[float(row[key] or "nan") for key in columns] for row in reader])
+    if not points.size or not np.isfinite(points).all():
+        raise ValueError(f"Expected finite landmark pairs in {path}")
+    return points
+
+
+def landmark_similarity(points, he_grid, if_grid, he_bounds, if_bounds, mode):
+    """Fit a proper rotation and translation, optionally with uniform scale."""
+    working = []
+    for coords, grid, bounds in ((points[:, :2], he_grid, he_bounds),
+                                 (points[:, 2:], if_grid, if_bounds)):
+        if np.any(coords < bounds[:2]) or np.any(coords >= bounds[2:]):
+            raise ValueError("Fit landmarks must be within the native H&E and IF selections")
+        working.append((coords - grid[:2, 2]) / np.diag(grid)[:2])
+    source, target = working
+    a, b = source - source.mean(axis=0), target - target.mean(axis=0)
+    if len(points) < 3 or min(np.linalg.matrix_rank(a), np.linalg.matrix_rank(b)) < 2:
+        raise ValueError("Use at least three non-collinear fitting landmarks in each image")
+    u, _, vt = np.linalg.svd(b.T @ a)
+    rotation = u @ np.diag([1, np.linalg.det(u @ vt)]) @ vt
+    factor = 1.0 if mode == "fixed" else np.sum((a @ rotation.T) * b) / np.sum(a * a)
+    if factor <= 0:
+        raise ValueError("Landmark fit produced a non-positive scale")
+    linear = factor * rotation
+    return homogeneous(np.column_stack((linear, target.mean(axis=0) - linear @ source.mean(axis=0))))
+
+
+def landmark_errors(points, native, if_grid, inverse=None):
+    """Evaluate independent point pairs supplied as level-0 pixel coordinates."""
+    predicted = points[:, :2] @ native[:2, :2].T + native[:2, 2]
     if inverse is not None:
         working = (predicted - if_grid[:2, 2]) / np.diag(if_grid)[:2]
         height, width = inverse.shape[:2]
@@ -187,7 +216,7 @@ def landmark_errors(path, native, if_grid, inverse=None):
         shift = cv2.remap(inverse, working.astype(np.float32)[None, :, :],
                           None, cv2.INTER_LINEAR)[0]
         predicted += shift * np.diag(if_grid)[:2]
-    return predicted - target
+    return predicted - points[:, 2:]
 
 
 def centroid(mask):
@@ -351,7 +380,7 @@ def save_overlay(path, moving, fixed, affine, pull=None):
 
 def inspect_pair(pair, root):
     he_path, if_path = (root / pair[key] for key in ("he", "if"))
-    bounds = rectangle(root / pair["he_selection"])
+    bounds = rectangle(root / pair["he_selection"], pair.get("he_feature_id"))
     with openslide.OpenSlide(str(he_path)) as slide:
         validate_bounds(bounds, slide.dimensions)
         print(f"  H&E {slide.dimensions} selection {bounds}")
@@ -393,7 +422,14 @@ def run_pair(pair, root, output, cfg, device):
     scales = pair.get("global_scale_candidates", [1.0])
     if not scales or any(not math.isfinite(value) or value <= 0 for value in scales):
         raise ValueError("global_scale_candidates must contain positive finite values")
-    metrics, method, affine, ambiguous = global_fit(moving, fixed, cfg, scales)
+    manual = pair.get("fit_landmarks")
+    if manual:
+        fit_points = read_landmarks(root / manual)
+        mode = pair["landmark_scale"]
+        affine = landmark_similarity(fit_points, he_grid, if_grid, he_bounds, if_bounds, mode)
+        metrics, method, ambiguous = evaluate(moving, fixed, affine), f"landmark_{mode}", None
+    else:
+        metrics, method, affine, ambiguous = global_fit(moving, fixed, cfg, scales)
     native = if_grid @ affine @ np.linalg.inv(he_grid)
     inverse_native = np.linalg.inv(native)
     if not np.allclose(inverse_native @ native, np.eye(3), atol=1e-8):
@@ -411,7 +447,11 @@ def run_pair(pair, root, output, cfg, device):
         "global_spacing_um": scale,
         "global_scale_relative_to_calibration": float(np.sqrt(np.linalg.det(affine[:2, :2]))),
     }
-    landmarks = root / pair["landmarks"] if pair.get("landmarks") else None
+    landmarks = read_landmarks(root / pair["landmarks"]) if pair.get("landmarks") else None
+    if manual and landmarks is not None:
+        for coords in (slice(0, 2), slice(2, 4)):
+            if set(map(tuple, fit_points[:, coords])) & set(map(tuple, landmarks[:, coords])):
+                raise ValueError("Fit and evaluation CSVs must use different landmarks")
 
     def report_landmarks(label, grid, spacing, inverse=None):
         if landmarks is None:
@@ -425,7 +465,9 @@ def run_pair(pair, root, output, cfg, device):
                          "p90_um": float(np.percentile(distances, 90))}
 
     report_landmarks("affine_tre", if_grid, scale)
-    if (ambiguous or metrics[2] < cfg["min_if_coverage"]
+    if manual:
+        result["reason"] = "Landmark fit requires independent anatomical review"
+    elif (ambiguous or metrics[2] < cfg["min_if_coverage"]
             or quality(metrics) < cfg["min_global_score"]):
         result["reason"] = "Global alignment requires review"
     elif cfg["local"]["enabled"]:
@@ -458,6 +500,9 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--pair", help="Run only this manifest ID")
     parser.add_argument("--device", choices=("cpu", "cuda"))
+    parser.add_argument("--fit-landmarks", type=Path, help="CSV used for a direct landmark fit")
+    parser.add_argument("--landmark-scale", choices=("fixed", "free"), default="fixed")
+    parser.add_argument("--evaluation-landmarks", type=Path, help="Separate CSV for error measurement")
     parser.add_argument("--validate-only", action="store_true")
     args = parser.parse_args()
     cfg = load_yaml(args.config)
@@ -471,6 +516,14 @@ def main():
     pairs = [p for p in pairs if args.pair is None or p["id"] == args.pair]
     if not pairs:
         parser.error("No matching pairs")
+    if args.fit_landmarks or args.evaluation_landmarks:
+        if len(pairs) != 1:
+            parser.error("Select one pair when supplying a landmark CSV on the command line")
+        if args.fit_landmarks:
+            pairs[0]["fit_landmarks"] = str(args.fit_landmarks.resolve())
+            pairs[0]["landmark_scale"] = args.landmark_scale
+        if args.evaluation_landmarks:
+            pairs[0]["landmarks"] = str(args.evaluation_landmarks.resolve())
     incomplete = {
         pair["id"]: ", ".join(key for key in ("if_bounds", "if_channel") if pair.get(key) is None)
         for pair in pairs
@@ -487,7 +540,9 @@ def main():
         details = "; ".join(f"{pair_id}: {fields}" for pair_id, fields in incomplete.items())
         parser.error(f"Missing required fields in {manifest}: {details}")
     device = args.device or cfg["device"]
-    if cfg["local"]["enabled"] and device == "cuda":
+    use_cuda = (cfg["local"]["enabled"] and device == "cuda"
+                and any(not pair.get("fit_landmarks") for pair in pairs))
+    if use_cuda:
         import torch
         if not torch.cuda.is_available():
             parser.error("CUDA device requested but PyTorch cannot access a GPU")
@@ -505,13 +560,13 @@ def main():
         start = time.monotonic()
         output = run / pair["id"]
         output.mkdir()
-        if cfg["local"]["enabled"] and device == "cuda":
+        if use_cuda:
             torch.cuda.reset_peak_memory_stats()
         try:
             result = run_pair(pair, root, output, cfg, device)
         except (ValueError, OSError, RuntimeError, cv2.error) as error:
             result = {"status": "failed", "reason": str(error)}
-        if cfg["local"]["enabled"] and device == "cuda":
+        if use_cuda:
             result["peak_cuda_allocated_bytes"] = torch.cuda.max_memory_allocated()
         result.update(id=pair["id"], elapsed_seconds=round(time.monotonic() - start, 3))
         (output / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
