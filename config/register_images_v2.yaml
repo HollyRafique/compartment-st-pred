@@ -1,6 +1,6 @@
 data_root: data/01-raw/images
 output_root: output/registration_v2
-manifest: registration_pilot.yaml
+manifest: registration_failed_slide10.yaml
 device: cuda
 opencv_threads: 1
 global_spacing_um: 16
